@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ATC Tower Simulation 3D</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500&display=swap');
+
+html, body { margin:0; padding:0; height:100%; font-family:'Orbitron', sans-serif; overflow-y:auto; background:#0f172a; }
+canvas { position:fixed; top:0; left:0; z-index:-1; }
+header {
+  background: rgba(15,23,42,0.85);
+  padding: 20px;
+  text-align: center;
+  font-size: 2em;
+  color:#4fc3f7;
+  font-weight:bold;
+  text-shadow: 1px 1px 3px #000;
+  position:relative; z-index:1;
+}
+main {
+  padding:20px;
+  text-align:center;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:15px;
+  position:relative; z-index:1;
+  max-width: 600px;
+  margin: auto;
+}
+input, button {
+  font-size:1em; padding:10px; border-radius:8px; border:none; margin:5px;
+}
+input[type=text], input[type=number]{ width:140px; text-align:center; }
+button{ background: linear-gradient(90deg,#4fc3f7,#29b6f6); color:#0d1117; cursor:pointer; font-weight:bold; }
+button:hover{ background: linear-gradient(90deg,#29b6f6,#4fc3f7); }
+.panel {
+  background: rgba(0,0,0,0.6); border-radius:12px; padding:15px;
+  width: 90%; max-width:600px;
+  max-height: 90vh; overflow-y:auto; /* Scrollbar innerhalb des Panels */
+  box-shadow:0 0 15px rgba(0,0,0,0.5);
+}
+#status, #wind{
+  margin:10px auto; padding:10px; min-height:30px; width:90%; max-width:600px;
+  background: rgba(0,0,0,0.6); border-radius:8px; font-size:1.2em; color:#4fc3f7;
+}
+</style>
+</head>
+<body>
+
+<header>ATC Tower Simulation 3D</header>
+
+<main>
+  <div id="status" class="panel">Tower Status: Waiting for runway input...</div>
+  <div id="wind" class="panel">Wind: --</div>
+
+  <div class="panel">
+    <label>Runway (e.g., 13 or course 0–360):</label><br>
+    <input type="text" id="runway" placeholder="Enter runway/course"><br><br>
+
+    <label>Takeoff Clearance %</label><br>
+    <input type="number" id="takeoffProb" min="0" max="100" value="70"><br><br>
+
+    <label>Landing Clearance %</label><br>
+    <input type="number" id="landingProb" min="0" max="100" value="70"><br><br>
+
+    <label>Reaction Delay (ms)</label><br>
+    <input type="number" id="reactionDelay" min="0" max="3000" value="500"><br><br>
+
+    <label>Safety Distance (meters)</label><br>
+    <input type="number" id="safetyDist" min="0" max="100" value="30"><br><br>
+
+    <label>Max Altitude (meters)</label><br>
+    <input type="number" id="maxAlt" min="0" max="500" value="50"><br><br>
+
+    <label>Auto Go-Around</label><br>
+    <select id="autoGoAround">
+      <option value="yes">Yes</option>
+      <option value="no" selected>No</option>
+    </select><br><br>
+
+    <label>Weather Check Interval (seconds)</label><br>
+    <input type="number" id="weatherInterval" min="10" max="600" value="60"><br><br>
+
+    <button id="startVoice">Start Voice Control</button>
+  </div>
+</main>
+
+<!-- Three.js für 3D Tower -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+// ----------------- 3D Tower -----------------
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const towerGeom = new THREE.CylinderGeometry(0.5,0.5,5,32);
+const towerMat = new THREE.MeshPhongMaterial({color:0x4fc3f7, flatShading:true});
+const tower = new THREE.Mesh(towerGeom, towerMat);
+tower.position.y=2.5;
+scene.add(tower);
+
+const topGeom = new THREE.ConeGeometry(1.2,1.5,32);
+const topMat = new THREE.MeshPhongMaterial({color:0x29b6f6});
+const top = new THREE.Mesh(topGeom, topMat);
+top.position.y=5.75;
+scene.add(top);
+
+const light = new THREE.PointLight(0xffffff,1,100);
+light.position.set(5,10,5);
+scene.add(light);
+scene.add(new THREE.AmbientLight(0x404040));
+
+camera.position.z=10; camera.position.y=3;
+function animate(){ requestAnimationFrame(animate); tower.rotation.y+=0.001; top.rotation.y+=0.0015; renderer.render(scene,camera);}
+animate();
+window.addEventListener('resize',()=>{camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();renderer.setSize(window.innerWidth,window.innerHeight);});
+
+// ----------------- Voice ATC -----------------
+let userLat=0,userLon=0,processing=false;
+function loadSettings(){
+  ['runway','takeoffProb','landingProb','reactionDelay','safetyDist','maxAlt','autoGoAround','weatherInterval']
+  .forEach(id=>{ if(localStorage.getItem(id)) document.getElementById(id).value=localStorage.getItem(id); });
+}
+function saveSettings(){
+  ['runway','takeoffProb','landingProb','reactionDelay','safetyDist','maxAlt','autoGoAround','weatherInterval']
+  .forEach(id=>{ localStorage.setItem(id,document.getElementById(id).value); });
+}
+loadSettings();
+
+function speakNatural(text){
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.rate=0.9+Math.random()*0.05; utter.pitch=1.05+(Math.random()*0.05-0.025);
+  const voices = speechSynthesis.getVoices();
+  const best = voices.find(v=>v.lang.includes("en") && /google|samantha|alex/i.test(v.name));
+  if(best) utter.voice=best;
+  utter.onend=()=>{ processing=false; }
+  speechSynthesis.speak(utter);
+  document.getElementById("status").innerText="Tower: "+text;
+}
+
+async function getUserLocation(){ return new Promise(resolve=>{ if(!navigator.geolocation){ resolve(null); return;} navigator.geolocation.getCurrentPosition(pos=>{userLat=pos.coords.latitude;userLon=pos.coords.longitude;resolve(pos);},()=>resolve(null));});}
+async function getWind(){ 
+  if(userLat===0 && userLon===0) return 0;
+  const apiKey="DEIN_OPENWEATHERMAP_KEY"; 
+  try{ const r=await fetch(`https://api.openweathermap.org/data/2.5/weather?lat=${userLat}&lon=${userLon}&appid=${apiKey}`);
+  const d=await r.json(); document.getElementById("wind").innerText="Wind: "+d.wind.deg+"° @ "+d.wind.speed+" m/s"; return d.wind.deg;}catch(e){return 0;} 
+}
+
+function roundRunway(course){ let r=Math.round(course/10); if(r===0) r=36; return r.toString().padStart(2,'0');}
+function computeRunways(input){const n=parseInt(input);if(!isNaN(n)&&n>=0&&n<=360){const main=roundRunway(n),opp=roundRunway((n+180)%360);return[main,opp];}return[input,input];}
+function chooseBestAgainstWind(runways,windDir){let best=runways[0],bestDiff=360; runways.forEach(r=>{ const deg=parseInt(r)*10; const diff=Math.abs((deg-windDir+180)%360-180); if(diff<bestDiff){bestDiff=diff;best=r;}}); return best;}
+function decideClearance(prob){return Math.random()<prob/100;}
+
+const recognition=new (window.SpeechRecognition||window.webkitSpeechRecognition)();
+recognition.lang="en-US"; recognition.continuous=true; recognition.interimResults=false;
+recognition.onresult=async(e)=>{
+  if(processing) return; processing=true;
+  const last=e.results[e.results.length-1][0].transcript.toLowerCase();
+  const runwayInput=document.getElementById("runway").value;
+  const [r1,r2]=computeRunways(runwayInput);
+  const takeoffProb=parseInt(document.getElementById("takeoffProb").value)||70;
+  const landingProb=parseInt(document.getElementById("landingProb").value)||70;
+  const delay=parseInt(document.getElementById("reactionDelay").value)||500;
+  const safetyDist=parseInt(document.getElementById("safetyDist").value)||30;
+
+  const windDir=await getWind();
+  const best=chooseBestAgainstWind([r1,r2],windDir);
+
+  setTimeout(()=>{
+    let resp="";
+    if(last.includes("takeoff")){
+      resp=decideClearance(takeoffProb)?`Cleared for takeoff runway ${best}, maintain ${safetyDist} meters.`:`Hold position, runway not clear, maintain ${safetyDist} meters.`;
+    } else if(last.includes("landing")||last.includes("land")){
+      resp=decideClearance(landingProb)?`Cleared to land runway ${best}, maintain ${safetyDist} meters.`:`Continue approach, hold position, maintain ${safetyDist} meters.`;
+    } else if(last.includes("abort")){ resp="Roger, abort takeoff immediately."; }
+    else if(last.includes("go around")||last.includes("go-around")){ resp="Roger, go around, climb and rejoin traffic."; }
+    else resp="Speak: takeoff or landing.";
+    speakNatural(resp);
+  },delay);
+};
+recognition.onerror=(e)=>{console.warn(e.error); processing=false; speakNatural("Sorry, I didn't catch that.");}
+
+document.getElementById("startVoice").onclick=async()=>{
+  saveSettings();
+  await getUserLocation();
+  speakNatural("Voice ATC engaged. You may speak commands any time.");
+  recognition.start();
+};
+</script>
+
+</body>
+</html>
+
